@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Email Blaster — Multi-Project Gmail Dispatch Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient-backdrop"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <path d="M3 6h18v12H3z" />
+              <path d="m3 7 9 6 9-6" />
+            </svg>
+          </span>
+          <div>
+            <div class="brand-title">Email Blaster</div>
+            <div class="brand-sub">multi-project gmail engine / sqlite</div>
+          </div>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Navigasi Utama">
+          <button type="button" class="nav-tab active" data-view="overview">
+            <span>Ikhtisar</span>
+            <kbd>1</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="senders">
+            <span>Pengirim Gmail</span>
+            <kbd>2</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="audiences">
+            <span>Audiens &amp; Backup DB</span>
+            <kbd>3</kbd>
+          </button>
+          <button type="button" class="nav-tab" data-view="campaigns">
+            <span>Kampanye Blast</span>
+            <kbd>4</kbd>
+          </button>
+        </nav>
+
+        <div id="worker-pill" class="live-indicator">
+          <span class="live-dot"></span>
+          <span id="worker-pill-text">WORKER SIAGA</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="global-flash" class="notice hidden" role="status"></div>
+
+    <!-- VIEW 1: OVERVIEW -->
+    <section id="view-overview" class="view-pane active">
+      <div class="section-head">
+        <div>
+          <h1>Ikhtisar Pengiriman</h1>
+          <p>Engine pengiriman email mandiri lintas proyek dengan antrean ber-throttle, penjaga kuota 24 jam Google, dan isolasi penuh dari server produksi.</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" onclick="window.switchView('audiences')">Impor Data Penerima</button>
+          <button type="button" class="btn btn-primary" onclick="window.switchView('campaigns')">Buat Kampanye Baru</button>
+        </div>
+      </div>
+
+      <div class="metric-strip">
+        <div class="metric-cell">
+          <div class="metric-label">Profil Pengirim Gmail</div>
+          <div class="metric-value" id="stat-senders">0</div>
+          <div class="metric-foot">OAuth 2.0 / App Password / DWD</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Total Kontak Tersimpan</div>
+          <div class="metric-value" id="stat-contacts">0</div>
+          <div class="metric-foot"><span id="stat-lists">0</span> daftar audiens</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Email Terkirim</div>
+          <div class="metric-value" id="stat-sent">0</div>
+          <div class="metric-foot"><span id="stat-sending">0</span> kampanye sedang berjalan</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-label">Pengiriman Gagal</div>
+          <div class="metric-value" id="stat-failed">0</div>
+          <div class="metric-foot">Dapat di-retry kapan saja</div>
+        </div>
+      </div>
+
+      <div class="bento-asymmetric">
+        <div class="card">
+          <h2 class="card-title">Kampanye Terbaru</h2>
+          <p class="card-desc">Pantau progres pengiriman aktif, jeda antrean, atau unduh laporan audit CSV.</p>
+          <div id="overview-campaigns"></div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Kuota Gmail (Rolling 24 Jam)</h2>
+          <p class="card-desc">Kampanye otomatis dijeda sebelum menyentuh batas blokir harian Google.</p>
+          <div id="overview-quotas"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: SENDER PROFILES -->
+    <section id="view-senders" class="view-pane">
+      <div class="section-head">
+        <div>
+          <h1>Profil Pengirim Gmail</h1>
+          <p>Simpan banyak akun Gmail atau Google Workspace untuk proyek yang berbeda. Seluruh kredensial dienkripsi dengan AES-256-GCM di SQLite lokal.</p>
+        </div>
+      </div>
+
+      <div class="notice">
+        <strong>Catatan Kredensial Google:</strong> Gmail menolak Google Cloud <code>API Key (AIza...)</code> publik untuk mengirim email. Gunakan <strong>OAuth 2.0 Client ID + Secret</strong> (dilengkapi tombol otorisasi 1-klik di bawah), <strong>16-Digit Gmail App Password</strong>, atau <strong>Service Account JSON</strong>.
+        <div style="margin-top:6px;">
+          Redirect URI OAuth 2.0 untuk Google Cloud Console: <code id="oauth-redirect-uri" class="mono">http://localhost:3456/api/oauth/google/callback</code>
+        </div>
+      </div>
+
+      <div class="bento-split">
+        <div class="card">
+          <h2 class="card-title">Tambah Akun Pengirim</h2>
+          <p class="card-desc">Pilih metode autentikasi sesuai jenis kredensial Google yang tersedia.</p>
+
+          <form id="sender-form" class="form-grid">
+            <div class="form-row-2">
+              <div class="field">
+                <label for="sp-name">Label Profil / Proyek</label>
+                <input id="sp-name" type="text" placeholder="Patriot Metric UPN Jatim" required />
+              </div>
+              <div class="field">
+                <label for="sp-sender-name">Nama Tampil Pengirim (From Name)</label>
+                <input id="sp-sender-name" type="text" placeholder="Sekretariat Patriot Metric" required />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="sp-email">Alamat Email Gmail / Workspace</label>
+                <input id="sp-email" type="email" placeholder="patriot@upnjatim.ac.id" required />
+              </div>
+              <div class="field">
+                <label for="sp-reply">Reply-To (Opsional)</label>
+                <input id="sp-reply" type="email" placeholder="humas@upnjatim.ac.id" />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="field">
+                <label for="sp-auth-type">Metode Autentikasi Google</label>
+                <select id="sp-auth-type">
+                  <option value="gmail_oauth">Google OAuth 2.0 (Gmail REST API)</option>
+                  <option value="smtp_app_password">Gmail App Password 16 Karakter (SMTP TLS)</option>
+                  <option value="service_account">Service Account JSON (Workspace DWD)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sp-quota">Batas Kuota / 24 Jam</label>
+                <input id="sp-quota" type="number" class="mono" value="1800" min="1" max="10000" required />
+                <span class="hint">Workspace: 1800 | Gmail biasa: 450</span>
+              </div>
+              <div class="field">
+                <label for="sp-rate">Kecepatan / Menit</label>
+                <input id="sp-rate" type="number" class="mono" value="25" min="1" max="120" required />
+                <span class="hint">Rekomendasi aman: 20–30</span>
+              </div>
+            </div>
+
+            <!-- Auth fields: OAuth -->
+            <div id="auth-box-oauth" class="form-grid">
+              <div class="field">
+                <label for="sp-client-id">Google OAuth Client ID</label>
+                <input id="sp-client-id" type="text" class="mono" placeholder="1234567890-abcdef.apps.googleusercontent.com" />
+              </div>
+              <div class="field">
+                <label for="sp-client-secret">Google OAuth Client Secret</label>
+                <input id="sp-client-secret" type="password" class="mono" placeholder="GOCSPX-..." />
+              </div>
+              <div class="field">
+                <label for="sp-refresh-token">Refresh Token (Opsional — dapat diambil otomatis setelah disimpan)</label>
+                <input id="sp-refresh-token" type="password" class="mono" placeholder="1//0g... (kosongkan untuk klik Hubungkan Akun Google)" />
+              </div>
+            </div>
+
+            <!-- Auth fields: App Password -->
+            <div id="auth-box-smtp" class="form-grid hidden">
+              <div class="field">
+                <label for="sp-app-password">16-Digit Google App Password</label>
+                <input id="sp-app-password" type="password" class="mono" placeholder="abcd efgh ijkl mnop" />
+                <span class="hint">Spasi di antara 4 blok huruf akan dihapus otomatis. Pastikan 2-Step Verification aktif.</span>
+              </div>
+            </div>
+
+            <!-- Auth fields: Service Account -->
+            <div id="auth-box-sa" class="form-grid hidden">
+              <div class="field">
+                <label for="sp-sa-json">Isi File JSON Service Account</label>
+                <textarea id="sp-sa-json" rows="5" class="mono" placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'></textarea>
+                <span class="hint">Memerlukan Domain-Wide Delegation scope https://www.googleapis.com/auth/gmail.send di Admin Workspace.</span>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Simpan Profil Pengirim</button>
+              <button type="button" class="btn" onclick="window.applyQuotaPreset(1800, 25)">Preset Workspace (1800/hr)</button>
+              <button type="button" class="btn" onclick="window.applyQuotaPreset(450, 18)">Preset Gmail Personal (450/hr)</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Daftar Profil Pengirim</h2>
+          <p class="card-desc">Gunakan tombol Uji Kirim untuk memverifikasi kredensial sebelum memulai blast.</p>
+          <div id="senders-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: AUDIENCES & DB BACKUP IMPORT -->
+    <section id="view-audiences" class="view-pane">
+      <div class="section-head">
+        <div>
+          <h1>Daftar Audiens &amp; Impor Backup DB</h1>
+          <p>Impor kontak dari proyek apa pun melalui CSV universal atau tarik langsung secara read-only dari database hasil restore backup MySQL lokal.</p>
+        </div>
+      </div>
+
+      <div class="bento-split">
+        <div class="card">
+          <div class="segmented" role="tablist">
+            <button type="button" class="active" id="tab-btn-csv" onclick="window.switchImportTab('csv')">Impor CSV / Excel CSV</button>
+            <button type="button" id="tab-btn-mysql" onclick="window.switchImportTab('mysql')">Tarik dari Backup MySQL Lokal (Read-Only)</button>
+          </div>
+
+          <!-- CSV Importer -->
+          <form id="csv-import-form" class="form-grid">
+            <div class="field">
+              <label for="csv-list-name">Nama Daftar Audiens</label>
+              <input id="csv-list-name" type="text" placeholder="Peserta Patriot Metric 2026 - Gelombang 1" required />
+            </div>
+
+            <div class="field">
+              <label for="csv-file">Pilih File CSV (Delimiter koma atau titik koma terdeteksi otomatis)</label>
+              <input id="csv-file" type="file" accept=".csv,.tsv,.txt" />
+              <span class="hint">Seluruh nama kolom pada baris pertama otomatis menjadi variabel template seperti <code>{{nama_pic}}</code> atau <code>{{nama_institusi}}</code>.</span>
+            </div>
+
+            <div class="field">
+              <label for="csv-text">Atau Tempel Konten CSV Secara Langsung</label>
+              <textarea id="csv-text" rows="7" class="mono" placeholder="email,nama_pic,nama_institusi,status_penugasan&#10;rektorat@upnjatim.ac.id,Dr. Hendra,UPN Veteran Jawa Timur,DRAFT"></textarea>
+            </div>
+
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary">Impor &amp; Simpan Daftar Audiens</button>
+            </div>
+          </form>
+
+          <!-- MySQL Read-Only Backup Importer -->
+          <form id="mysql-import-form" class="form-grid hidden">
+            <div class="notice" style="margin-bottom:4px;">
+              <strong>Alur Aman Backup DB:</strong> Restore file backup <code>.sql</code> ke MySQL lokal (mis. Laragon), lalu jalankan query <code>SELECT</code> di bawah. Koneksi dikunci pada mode <code>TRANSACTION READ ONLY</code> dan menolak akses ke kolom password/token.
+            </div>
+
+            <div class="field">
+              <label for="mysql-list-name">Nama Daftar Audiens Baru</label>
+              <input id="mysql-list-name" type="text" placeholder="Snapshot Backup Patriot Metric - Belum Submit" required />
+            </div>
+
+            <div class="form-row-3">
+              <div class="field">
+                <label for="mysql-host">Host MySQL Lokal</label>
+                <input id="mysql-host" type="text" class="mono" value="127.0.0.1" required />
+              </div>
+              <div class="field">
+                <label for="mysql-port">Port</label>
+                <input id="mysql-port" type="number" class="mono" value="3306" required />
+              </div>
+              <div class="field">
+                <label for="mysql-db">Nama Database Backup</label>
+                <input id="mysql-db" type="text" class="mono" placeholder="patriot_backup" required />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="mysql-user">User MySQL</label>
+                <input id="mysql-user" type="text" class="mono" value="root" required />
+              </div>
+              <div class="field">
+                <label for="mysql-pass">Password MySQL</label>
+                <input id="mysql-pass" type="password" class="mono" placeholder="(kosongkan bila default Laragon)" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="mysql-preset">Preset Query (Patriot Metric atau Kustom Proyek Lain)</label>
+              <select id="mysql-preset"></select>
+            </div>
+
+            <div class="field">
+              <label for="mysql-sql">Query SQL Read-Only (Wajib memiliki kolom <code>email</code>)</label>
+              <textarea id="mysql-sql" rows="8" class="mono" required></textarea>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" class="btn" id="btn-mysql-preview">Pratinjau 15 Baris</button>
+              <button type="submit" class="btn btn-primary">Impor Hasil Query ke Audiens</button>
+            </div>
+
+            <div id="mysql-preview-box" class="hidden"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Daftar Audiens Tersimpan</h2>
+          <p class="card-desc">Klik Lihat Kontak untuk memeriksa baris dan variabel dinamis yang tersedia.</p>
+          <div id="audiences-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: CAMPAIGNS -->
+    <section id="view-campaigns" class="view-pane">
+      <div class="section-head">
+        <div>
+          <h1>Kampanye Email Blast</h1>
+          <p>Susun template HTML dengan variabel dinamis dari proyek mana pun, lakukan pratinjau langsung, kirim uji coba, lalu jalankan antrean terukur.</p>
+        </div>
+      </div>
+
+      <div class="bento-split">
+        <div class="card">
+          <h2 class="card-title">Komposer Kampanye Baru</h2>
+          <p class="card-desc">Gunakan <code>{{nama_kolom}}</code> pada subjek maupun isi pesan.</p>
+
+          <form id="campaign-form" class="form-grid">
+            <div class="field">
+              <label for="cp-name">Nama Internal Kampanye</label>
+              <input id="cp-name" type="text" placeholder="Pengingat Pengisian Rubrik Patriot Metric 2026" required />
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="cp-sender">Profil Pengirim Gmail</label>
+                <select id="cp-sender" required></select>
+              </div>
+              <div class="field">
+                <label for="cp-list">Daftar Audiens Tujuan</label>
+                <select id="cp-list" required></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Variabel Dinamis Tersedia (Klik untuk menyisipkan ke isi email)</label>
+              <div id="cp-var-chips" class="btn-row"></div>
+            </div>
+
+            <div class="field">
+              <label for="cp-subject">Subjek Email</label>
+              <input id="cp-subject" type="text" value="[Patriot Metric] Informasi bagi {{nama_institusi}}" required />
+            </div>
+
+            <div class="field">
+              <label for="cp-body">Isi Email (HTML didukung)</label>
+              <textarea id="cp-body" rows="10" class="mono" required><p>Yth. Bapak/Ibu <strong>{{nama_pic}}</strong>,</p>
+<p>Kami menginformasikan pembaruan terkait pelaksanaan program pada institusi <strong>{{nama_institusi}}</strong>.</p>
+<p>Silakan masuk ke portal resmi untuk memeriksa status terbaru akun Anda (<code>{{email}}</code>).</p>
+<p>Hormat kami,<br />Tim Sekretariat</p></textarea>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="cp-attachment">Lampiran Opsional (PDF / Dokumen maks. 10 MB)</label>
+                <input id="cp-attachment" type="file" />
+              </div>
+              <div class="field" style="justify-content:center;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px;">
+                  <input id="cp-wrap-layout" type="checkbox" checked />
+                  <span>Bungkus otomatis dengan bingkai surat bersih</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" class="btn" id="btn-refresh-preview">Perbarui Pratinjau</button>
+              <button type="submit" class="btn btn-primary">Simpan sebagai Draft Kampanye</button>
+            </div>
+          </form>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:20px;">
+          <div class="preview-window">
+            <div class="preview-chrome">
+              <div class="chrome-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <span class="mono muted" style="font-size:11px;">PRATINJAU KONTAK PERTAMA</span>
+            </div>
+            <div class="preview-subject-bar">
+              <span class="muted">Subjek:</span> <strong id="preview-subject-text">-</strong>
+            </div>
+            <iframe id="preview-iframe" class="preview-iframe" title="Pratinjau Email HTML"></iframe>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Daftar Semua Kampanye</h2>
+            <p class="card-desc">Klik Detail &amp; Kontrol untuk mengirim email tes, memulai blast, menjeda, atau retry gagal.</p>
+            <div id="campaigns-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL: CAMPAIGN DETAIL / AUDIENCE INSPECTOR -->
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px;">
+        <div>
+          <h2 class="card-title" id="modal-title" style="font-size:18px;">Detail</h2>
+          <p class="card-desc" id="modal-subtitle" style="margin-bottom:0;"></p>
+        </div>
+        <button type="button" class="btn btn-sm" onclick="window.closeModal()">Tutup</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
